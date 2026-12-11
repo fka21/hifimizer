@@ -52,13 +52,31 @@ class _ParameterisedTrialsView:
 
 class BaselineAwareGPSampler(optuna.samplers.GPSampler):
     """
-    ``GPSampler`` that fits its model on the parameterised trials only.
+    ``GPSampler`` that fits its model on the parameterised trials only, and
+    hands over from random startup at the same trial as hifimizer's TPE.
 
-    Without this the parameter-free baseline trial collapses the GP's search
-    space (see :class:`_ParameterisedTrialsView`) and every trial after it is
-    drawn at random. Only the sampler's view of the study changes; trial 0
-    stays in the study, in the score history and in the best-trial comparison.
+    Without the view the parameter-free baseline trial collapses the GP's
+    search space (see :class:`_ParameterisedTrialsView`) and every trial after
+    it is drawn at random. Only the sampler's view of the study changes; trial
+    0 stays in the study, in the score history and in the best-trial
+    comparison.
+
+    Startup is counted the way ``TPESampler`` counts it: every finished trial
+    of the study, completed or pruned, trial 0 included. Optuna's GP counts
+    completed trials only, and with trial 0 hidden that put its first modelled
+    trial at 11 without pruning and later the more the gfastats gate pruned,
+    while TPE's is always 10 -- so a GP-vs-TPE comparison partly measured how
+    many random trials each had been given. With the same rule (and the same
+    seed) both draw identical startup trials and switch at the same trial, and
+    what is left to compare is the model. The GP still fits completed trials
+    only: it has no use for a pruned trial's missing value.
     """
+
+    def __init__(self, *args, n_startup_trials=10, **kwargs):
+        # Optuna's own startup check is reduced to "has at least one
+        # completed parameterised trial to fit"; the real one is below.
+        super().__init__(*args, n_startup_trials=1, **kwargs)
+        self._hifimizer_n_startup = n_startup_trials
 
     def infer_relative_search_space(self, study, trial):
         return super().infer_relative_search_space(
@@ -66,6 +84,18 @@ class BaselineAwareGPSampler(optuna.samplers.GPSampler):
         )
 
     def sample_relative(self, study, trial, search_space):
+        finished = study._get_trials(
+            deepcopy=False,
+            states=(
+                optuna.trial.TrialState.COMPLETE,
+                optuna.trial.TrialState.PRUNED,
+            ),
+            use_cache=True,
+        )
+        if len(finished) < self._hifimizer_n_startup:
+            # An empty relative sample sends every parameter to the
+            # independent sampler, RandomSampler(seed) -- as for TPE.
+            return {}
         return super().sample_relative(
             _ParameterisedTrialsView(study), trial, search_space
         )
@@ -85,7 +115,7 @@ def build_sampler(name, multi_objective, seed):
     multiple objectives, so it serves both modes.
 
     ``gp`` is single-objective only in the Optuna version hifimizer pins
-    (4.2), and ignores pruned trials, so it can keep proposing regions the
+    (4.2), and fits completed trials only, so it can keep proposing regions the
     gfastats gate keeps rejecting; it tends to pay off on studies with few,
     mostly completing trials.
 

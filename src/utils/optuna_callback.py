@@ -89,6 +89,63 @@ class MultiCriteriaConvergenceDetector:
         return self._last_result[0]
 
 
+def make_convergence_detector(multi_objective, warmup, directions=None):
+    """
+    The convergence detector hifimizer runs with, for one mode.
+
+    One place for the settings, so that anything replaying a finished study's
+    scores through the detector (the sampler benchmark does, to recover where
+    an early-stopped run would have stopped) uses exactly what the run used.
+
+    ``warmup`` is ``--convergence-warmup``: no verdict before that trial
+    number, although the detectors are fed from the first trial on.
+    """
+    if multi_objective:
+        # Same window shortening as the single-objective settings. The
+        # thresholds stay small here because the multi-objective aggregate is
+        # a mean of raw metric values, not of fold changes, so a log2 unit is
+        # not the scale -- the Pareto objectives are left untransformed.
+        return MultiCriteriaConvergenceDetector(
+            directions=directions,
+            min_trials=warmup,
+            stagnation_patience=10,
+            min_improvement=1e-3,
+            threshold=0.01,
+            patience=8,
+            plateau_threshold=1e-2,
+            min_plateau_length=8,
+            window_size=8,
+            significance_level=0.05,
+        )
+    # Tuned for log2 fold-change scores, and for actually firing.
+    #
+    # The windows were the structural problem: PlateauDetector needs
+    # min_plateau_length values before it starts counting and then that many
+    # again to trip, and StatisticalConvergenceDetector needs two full
+    # windows. At 15 apiece, two of the four detectors could not reach a
+    # verdict before trial 30 no matter what the scores did -- and two of four
+    # is exactly the quorum. At 8 they are reachable by trial 16.
+    #
+    # min_improvement and plateau_threshold are in bits of the weighted MEAN
+    # score, which is what makes them interpretable and the same in every
+    # mode: 0.01 is one metric in a typical run of eight improving by about a
+    # twelfth of a doubling (~6%), and negligible; a run whose scores sit
+    # inside a 0.03 band is not moving. (They were 0.05 and 0.15 when the
+    # score was a sum over ~7 units of weight.)
+    return MultiCriteriaConvergenceDetector(
+        directions=directions or ["maximize"],
+        min_trials=warmup,
+        stagnation_patience=12,
+        min_improvement=0.01,
+        threshold=0.01,
+        patience=10,
+        plateau_threshold=0.03,
+        min_plateau_length=8,
+        window_size=8,
+        significance_level=0.05,
+    )
+
+
 class PlateauDetector:
     def __init__(self, plateau_threshold=1e-4, min_plateau_length=8):
         self.plateau_threshold = plateau_threshold

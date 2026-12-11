@@ -380,7 +380,9 @@ def get_args():
         "--seed",
         type=int,
         default=42,
-        help="Random seed for reproducibility. If not set, results may vary between runs.",
+        help="Random seed for the sampler and, with Hi-C reads, for "
+        "the Hi-C subsample. In a fresh study with one seed and the same "
+        "options, tpe, gp and random draw the same random startup trials (1-9).",
     )
 
     # Per-stage walltimes and failure handling

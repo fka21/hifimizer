@@ -51,7 +51,7 @@ from utils.objective import (
     log_metric_report_legend,
     log_weight_groups,
 )
-from utils.optuna_callback import MultiCriteriaConvergenceDetector
+from utils.optuna_callback import make_convergence_detector
 from utils.samplers import SAMPLER_DESCRIPTIONS, build_sampler
 from utils.optuna_plots import write_param_importances
 from utils.paths import RunPaths
@@ -305,7 +305,7 @@ if args.burn_in_trials is not None:
     logging.warning(
         "--burn-in-trials is ignored: metrics are now scored in bits, which "
         "are scale-free, so there is no per-metric scale to measure before "
-        "optimising. TPE's own random startup trials take its place."
+        "optimising. The sampler's own random startup trials take its place."
     )
 
 if args.sensitive:
@@ -1381,50 +1381,13 @@ try:
             logging.error(f"Failed to load optim_directions.json: {e}")
             raise
 
-        # Same window shortening as the single-objective branch. The
-        # thresholds stay small here because the multi-objective aggregate is a
-        # mean of raw metric values, not of fold changes, so a log2 unit is not
-        # the scale -- the Pareto objectives are left untransformed.
-        convergence_detector = MultiCriteriaConvergenceDetector(
-            directions=directions,
-            min_trials=args.convergence_warmup,
-            stagnation_patience=10,
-            min_improvement=1e-3,
-            threshold=0.01,
-            patience=8,
-            plateau_threshold=1e-2,
-            min_plateau_length=8,
-            window_size=8,
-            significance_level=0.05,
+        convergence_detector = make_convergence_detector(
+            True, args.convergence_warmup, directions
         )
     else:
         directions = ["maximize"]
-        # Tuned for log2 fold-change scores, and for actually firing.
-        #
-        # The windows were the structural problem: PlateauDetector needs
-        # min_plateau_length values before it starts counting and then that
-        # many again to trip, and StatisticalConvergenceDetector needs two full
-        # windows. At 15 apiece, two of the four detectors could not reach a
-        # verdict before trial 30 no matter what the scores did -- and two of
-        # four is exactly the quorum. At 8 they are reachable by trial 16.
-        #
-        # min_improvement and plateau_threshold are in bits of the weighted
-        # MEAN score, which is what makes them interpretable and the same in
-        # every mode: 0.01 is one metric in a typical run of eight improving
-        # by about a twelfth of a doubling (~6%), and negligible; a run whose
-        # scores sit inside a 0.03 band is not moving. (They were 0.05 and
-        # 0.15 when the score was a sum over ~7 units of weight.)
-        convergence_detector = MultiCriteriaConvergenceDetector(
-            directions=directions,
-            min_trials=args.convergence_warmup,
-            stagnation_patience=12,
-            min_improvement=0.01,
-            threshold=0.01,
-            patience=10,
-            plateau_threshold=0.03,
-            min_plateau_length=8,
-            window_size=8,
-            significance_level=0.05,
+        convergence_detector = make_convergence_detector(
+            False, args.convergence_warmup, directions
         )
 
     # One sampler choice for both modes. The samplers' own random startup
